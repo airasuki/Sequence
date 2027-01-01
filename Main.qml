@@ -23,7 +23,7 @@ ApplicationWindow {
  property var notes:["听完整个歌单后再开始下一轮。重新洗牌会保留进度。","听得越少的歌曲，排在前面的机会越大。","优先播放很久没听过的歌。","重新打乱所有歌曲，忽略收听记录和间隔设置。","综合收听次数和上次播放时间，优先安排容易遗漏的歌。"]
  color:base
  font.family:"Microsoft YaHei UI"
- onClosing: function(e){e.accepted=false;if(s.tray) hide();else Qt.quit()}
+ onClosing: function(e){e.accepted=false;if(s.tray) backend.park();else Qt.quit()}
  function act(k,v){backend.act(k,v===undefined?"":String(v))}
  function alpha(a){return Qt.alpha(panel,a*s.opacity/100)}
  component Txt: Text {color:ink;font.family:"Microsoft YaHei UI";font.pixelSize:14;elide:Text.ElideRight;verticalAlignment:Text.AlignVCenter}
@@ -253,7 +253,7 @@ ApplicationWindow {
      Row{spacing:10
       Btn{primary:true;text:s.bound?"下一首":"▶   继续播放";onClicked:act(s.bound?"next":"send")}
       Btn{text:"重新洗牌";onClicked:act("shuffle");contentItem:Txt{text:"重新洗牌";color:ink;horizontalAlignment:Text.AlignHCenter}}
-      Btn{visible:s.bound;text:"停止接管";onClicked:act("stop");contentItem:Txt{text:"停止接管";color:ink;horizontalAlignment:Text.AlignHCenter}}
+      Btn{visible:s.bound;text:"结束跟踪";onClicked:act("stop");contentItem:Txt{text:"结束跟踪";color:ink;horizontalAlignment:Text.AlignHCenter}}
      }
     }
     Item{width:138;height:138;anchors.right:parent.right;anchors.rightMargin:22;anchors.verticalCenter:parent.verticalCenter
@@ -275,7 +275,7 @@ ApplicationWindow {
     ColumnLayout{anchors.fill:parent;anchors.margins:0
      RowLayout{Layout.fillWidth:true;Txt{text:"接下来播放";font.pixelSize:17;font.bold:true;Layout.leftMargin:3}
       Item{Layout.fillWidth:true}
-      Small{text:s.bound?"已接管 · "+s.status:"点击曲目在网易云播放"}
+      Small{text:s.bound?"单曲播放 · "+s.status:"点击曲目在网易云播放"}
       Btn{text:"全部  ›";onClicked:page=1}
      }
      Tracks{Layout.fillWidth:true;Layout.fillHeight:true;model:s.queue}
@@ -337,9 +337,8 @@ ApplicationWindow {
     Pick{model:["独立启动","跟随网易云","同时打开网易云","双向联动"];currentIndex:s.link;onActivated:act('link',currentIndex)}}
    Setting{visible:s.link===1||s.link===3;titleText:"跟随时显示主窗口";hint:"网易云启动时打开 Sequence。关闭此项只恢复托盘图标。";Toggle{field:"showOnFollow"}}
    Setting{titleText:"同步退出";hint:"跟随模式下网易云退出后隐藏 Sequence，保留监听。托盘菜单完全退出会停止监听。";Toggle{field:"sync"}}
-   Setting{titleText:"关闭到托盘";hint:"关闭窗口后继续记录。可从托盘菜单完全退出。";Toggle{field:"tray"}}
-   Setting{titleText:"连接后自动播放";hint:"检测到网易云启动且没有播放时，自动请求队列第一首。";Toggle{field:"auto"}}
-   Setting{titleText:"自动接续";hint:"接近曲尾并检测到切歌时尝试接续。音频估算可能有偏差，未接续时可点下一首。";Toggle{field:"follow"}}
+   Setting{titleText:"关闭到托盘";hint:"收起后保持后台记录，点击托盘图标或重新打开应用可恢复。";Toggle{field:"tray"}}
+   Setting{titleText:"连接后自动播放";hint:"启动后未检测到曲目时请求播放。手动收起后不自动播放。";Toggle{field:"auto"}}
    Rectangle{Layout.fillWidth:true;height:1;color:line}
    Txt{text:"播放偏好";font.bold:true;font.pixelSize:18;color:accent}
    Setting{titleText:"收听判定 · 秒";hint:"实际播放达到设定秒数或歌曲的一半，即计为听过。";Scale{field:"threshold";low:5;hi:120}}

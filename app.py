@@ -18,12 +18,12 @@ data=Path(tempfile.mkdtemp()) if test else Path(os.environ['LOCALAPPDATA'])/'Seq
 data.mkdir(exist_ok=True)
 cfgfile=data/'settings.json'
 def readcfg():
-    c=dict(DEFAULT,name='',theme=0,accent='#cce6ff',wall='',blur=0,shade=62,opacity=85,link=0,sync=True,tray=True,path=desktop.client(),auto=False,follow=True,
+    c=dict(DEFAULT,name='',theme=0,accent='#cce6ff',wall='',blur=0,shade=62,opacity=85,link=0,sync=True,tray=True,path=desktop.client(),auto=False,
            uiOpacity=100,idleFade=True,idleSeconds=5,idleOpacity=5,fadeMs=400,showOnFollow=True)
     if cfgfile.exists():
         try:c.update(json.loads(cfgfile.read_text('utf8')))
         except ValueError:pass
-    for obsolete in ('layout','dockLeft','cropX','cropY','zoom'):c.pop(obsolete,None)
+    for obsolete in ('layout','dockLeft','cropX','cropY','zoom','follow'):c.pop(obsolete,None)
     return c
 
 class Bridge(QObject):
@@ -34,7 +34,11 @@ class Bridge(QObject):
         self.c=readcfg();self.lib=Library(data/'music.db')
         self.status='未连接';self.current='';self.playing=False;self.bound=False
         self.counter=Counter();self.target='';self.pending=0;self.activeId='';self.running=False
-        self.lastSeen=0;self.lastNear=0;self.previous=None;self.wasRunning=False
+        self.inTray=False
+        self.missingSince=None
+        self.startTimer=QTimer(self)
+        self.startTimer.setSingleShot(True)
+        self.startTimer.timeout.connect(self.start_if_idle)
         self.bg='';self.color=''
         self.task=None;self.cloud=[];self.job='';self.busy=False
         if demo:
@@ -69,15 +73,26 @@ class Bridge(QObject):
             self.color=QColor(*rgb).lighter(155).name()
             img.filter(ImageFilter.GaussianBlur(self.c['blur'])).save(data/'display.png')
         self.bg=QUrl.fromLocalFile(str(data/'display.png')).toString()+'?v='+str(time.time_ns())
+    @Slot()
+    def park(self):
+        self.inTray=True
+        self.startTimer.stop()
+        tray.show()
+        win.hide()
+    def start_if_idle(self):
+        if self.running and self.missingSince is None and not self.inTray and self.c['auto'] and not (self.playing or self.pending or self.busy or self.current):
+            self.act('send','')
     def stop(self):
+        self.startTimer.stop()
         self.bound=False;self.target='';self.pending=0
     def send(self,key=''):
+        self.startTimer.stop()
         if not key:
             if not self.queue:
                 self.stop();self.notice.emit('本轮已结束，请开始新一轮');return
             key=self.queue[0]['id']
         if test:self.notice.emit('预览模式不控制网易云');return
-        desktop.play(key);self.target=key;self.bound=True;self.pending=time.monotonic();self.lastNear=0
+        desktop.play(key);self.target=key;self.bound=True;self.pending=time.monotonic()
         self.notice.emit('已请求播放，等待网易云确认')
     @Slot(str,str)
     def act(self,k,v):
@@ -133,7 +148,7 @@ class Bridge(QObject):
         elif k=='shuffle':self.refresh(True);self.notice.emit('已重新排列，保留本轮记录')
         elif k=='reset':self.lib.reset(c['name']);self.refresh(True);self.stop()
         elif k=='send':self.send(v)
-        elif k=='stop':self.stop();self.notice.emit('已停止接管，网易云继续播放')
+        elif k=='stop':self.stop();self.notice.emit('已结束单曲跟踪，网易云继续播放')
         elif k=='next':
             if self.activeId:
                 song=next((s for s in self.rows if s['id']==self.activeId),None)
@@ -167,17 +182,25 @@ class Bridge(QObject):
     @Slot(object)
     def sample(self,d):
         now=time.monotonic()
-        if d['running'] and not self.running:
-            self.wasRunning=True
-            if self.c['link'] in (1,3) and not test:
-                tray.show()
-                if self.c['showOnFollow'] and not win.isVisible():show()
-            if self.c['auto'] and not test:QTimer.singleShot(4000,lambda:self.act('send','') if self.running and not self.playing else None)
+        # One missing process sample is not a new player session.
         if self.running and not d['running']:
+            self.startTimer.stop()
+            if self.missingSince is None:self.missingSince=now
+            if now-self.missingSince<3:return
             self.stop()
             if self.c['sync'] and self.c['link']:
-                if self.c['link'] in (1,3):win.hide();tray.hide()
+                if self.c['link'] in (1,3):
+                    win.hide()
+                    if not self.inTray:tray.hide()
                 else:app.quit()
+        if d['running']:
+            self.missingSince=None
+            if not self.running:
+                if self.c['link'] in (1,3) and not test:
+                    tray.show()
+                    if self.c['showOnFollow'] and not self.inTray and not win.isVisible():show()
+                if self.c['auto'] and not test and not self.inTray:self.startTimer.start(4000)
+            if d['active'] or d['title']:self.startTimer.stop()
         self.running=d['running']
         song=match(self.rows,d['title'],d['artist'])
         key=song['id'] if song else ''
@@ -187,24 +210,18 @@ class Bridge(QObject):
         if self.pending:
             if key==self.target and d['active']:self.pending=0;dirty=True
             elif now-self.pending>15:
-                self.stop();dirty=True;self.notice.emit('未确认播放，已停止接管。请检查客户端和歌曲权限。')
+                self.stop();dirty=True;self.notice.emit('未确认播放，已结束单曲跟踪。请检查客户端和歌曲权限。')
         duration=d['duration'] or (song['duration'] if song else 0)
         pos=d['pos']
-        if self.bound and not self.pending and key and key!=self.target:
-            near=0<now-self.lastNear<5
+        # CloudMusic owns transitions. Observing a new track must never send PLAY.
+        if self.bound and not self.pending and d['title'] and key!=self.target:
             self.stop();dirty=True
-            if near and self.c['follow'] and self.queue:
-                if self.queue[0]['id']!=key:self.act('send','')
-                else:self.bound=True;self.target=key;self.lastNear=0
-        if key and key==self.target and pos is not None and duration and 0<duration-pos<3 and d['active']:self.lastNear=now
         if self.counter.sample((self.c['name'],key) if key else None,d['active'],pos,duration,self.c['threshold'],now) and song:
             self.lib.record(self.c['name'],song)
             self.lib.rotate(self.c['name'],key);self.refresh()
             if not self.queue and self.c['repeat'] and self.c['mode']==0:
                 self.lib.reset(self.c['name']);self.refresh(True)
         elif dirty:self.changed.emit()
-        if self.bound and key==self.target and pos is None and d['active'] and duration>10 and duration-5<=self.counter.elapsed<=duration+3:
-            self.lastNear=now
 
 app=QApplication(sys.argv)
 app.setOrganizationName('SequenceMusic');app.setApplicationName('Sequence')
@@ -228,6 +245,8 @@ class Activity(QObject):
     guard=0
     suppressed=False
     def eventFilter(self,obj,event):
+        if obj is win and event.type()==QEvent.Show and b.inTray:
+            QTimer.singleShot(0,lambda:win.hide() if b.inTray else None)
         if obj is win and event.type()==QEvent.MouseButtonRelease and self.suppressed:
             self.suppressed=False
             return True
@@ -246,6 +265,7 @@ app.setWindowIcon(icon);win.setIcon(icon)
 tray=QSystemTrayIcon(icon);tray.setToolTip('Sequence')
 menu=QMenu()
 def show():
+    b.inTray=False
     tray.show();win.showNormal();win.raise_();win.requestActivate()
 def connected():
     s=server.nextPendingConnection()
