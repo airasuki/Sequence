@@ -8,7 +8,9 @@
 
 [版本说明](https://github.com/airasuki/Sequence/releases/latest) · [反馈问题](https://github.com/airasuki/Sequence/issues) · [原项目 BetterPlayList](https://github.com/NeonXi/BetterPlayList)
 
-![Sequence 使用内置壁纸与模拟歌单的概览页](docs/overview.png)
+![Sequence 自定义壁纸展示，歌单编号已替换](docs/overview.png)
+
+*自定义壁纸效果展示，歌单编号已替换。下载包使用内置风景背景。*
 
 ## 为什么做这个工具
 
@@ -62,3 +64,4 @@ python app.py
 ```
 
 运行 `python -m unittest -v` 执行测试，运行 `.\build.ps1` 构建便携包。
+
